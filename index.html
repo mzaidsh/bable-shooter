@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>🎯 Bable Shooter</title>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            touch-action: none;
+            position: fixed;
+            width: 100%;
+            height: 100%;
+        }
+        #root {
+            width: 100%;
+            height: 100%;
+        }
+        canvas {
+            touch-action: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+    
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        const BableShooter = () => {
+          const canvasRef = useRef(null);
+          const containerRef = useRef(null);
+          const [score, setScore] = useState(0);
+          const [gameOver, setGameOver] = useState(false);
+          const [audioStarted, setAudioStarted] = useState(true);
+          const [canvasSize, setCanvasSize] = useState({ width: 800, height: 600 });
+          
+          const audioContextRef = useRef(null);
+          
+          const gameState = useRef({
+            player: { x: 0, y: 0, size: 50 },
+            bullets: [],
+            enemies: [],
+            lastEnemySpawn: 0,
+            score: 0
+          });
+
+          // Handle responsive canvas sizing
+          useEffect(() => {
+            const updateCanvasSize = () => {
+              const width = window.innerWidth;
+              const height = window.innerHeight;
+              const aspectRatio = 9 / 16; // Vertical aspect ratio for mobile
+              
+              let canvasWidth, canvasHeight;
+              
+              // Make canvas as large as possible
+              if (width / height > aspectRatio) {
+                canvasHeight = Math.min(height * 0.85, 900);
+                canvasWidth = canvasHeight * aspectRatio;
+              } else {
+                canvasWidth = Math.min(width * 0.95, 500);
+                canvasHeight = canvasWidth / aspectRatio;
+              }
+              
+              setCanvasSize({ 
+                width: canvasWidth, 
+                height: canvasHeight 
+              });
+            };
+            
+            updateCanvasSize();
+            window.addEventListener('resize', updateCanvasSize);
+            window.addEventListener('orientationchange', updateCanvasSize);
+            
+            return () => {
+              window.removeEventListener('resize', updateCanvasSize);
+              window.removeEventListener('orientationchange', updateCanvasSize);
+            };
+          }, []);
+
+          const playPuchPuchSound = () => {
+            if (!audioContextRef.current) return;
+            try {
+              const ctx = audioContextRef.current;
+              if (ctx.state === 'suspended') {
+                ctx.resume();
+              }
+              const oscillator = ctx.createOscillator();
+              const gainNode = ctx.createGain();
+              
+              oscillator.connect(gainNode);
+              gainNode.connect(ctx.destination);
+              
+              oscillator.frequency.value = 1000;
+              oscillator.type = 'square';
+              
+              gainNode.gain.setValueAtTime(0.2, ctx.currentTime);
+              gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.05);
+              
+              oscillator.start(ctx.currentTime);
+              oscillator.stop(ctx.currentTime + 0.05);
+            } catch (e) {
+              console.error('Puch sound error:', e);
+            }
+          };
+          
+          const playPopSound = () => {
+            if (!audioContextRef.current) return;
+            try {
+              const ctx = audioContextRef.current;
+              if (ctx.state === 'suspended') {
+                ctx.resume();
+              }
+              const oscillator = ctx.createOscillator();
+              const gainNode = ctx.createGain();
+              
+              oscillator.connect(gainNode);
+              gainNode.connect(ctx.destination);
+              
+              oscillator.frequency.setValueAtTime(200, ctx.currentTime);
+              oscillator.frequency.exponentialRampToValueAtTime(40, ctx.currentTime + 0.15);
+              oscillator.type = 'triangle';
+              
+              gainNode.gain.setValueAtTime(0.4, ctx.currentTime);
+              gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
+              
+              oscillator.start(ctx.currentTime);
+              oscillator.stop(ctx.currentTime + 0.15);
+            } catch (e) {
+              console.error('Pop sound error:', e);
+            }
+          };
+          
+          const playBhaggSound = () => {
+            if (!audioContextRef.current) return;
+            try {
+              const ctx = audioContextRef.current;
+              if (ctx.state === 'suspended') {
+                ctx.resume();
+              }
+              const oscillator = ctx.createOscillator();
+              const gainNode = ctx.createGain();
+              
+              oscillator.connect(gainNode);
+              gainNode.connect(ctx.destination);
+              
+              oscillator.frequency.setValueAtTime(400, ctx.currentTime);
+              oscillator.frequency.exponentialRampToValueAtTime(80, ctx.currentTime + 0.4);
+              oscillator.type = 'sawtooth';
+              
+              gainNode.gain.setValueAtTime(0.3, ctx.currentTime);
+              gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+              
+              oscillator.start(ctx.currentTime);
+              oscillator.stop(ctx.currentTime + 0.4);
+            } catch (e) {
+              console.error('Bhagg sound error:', e);
+            }
+          };
+
+          useEffect(() => {
+            const canvas = canvasRef.current;
+            if (!canvas) return;
+            
+            const ctx = canvas.getContext('2d');
+            let animationId;
+            
+            canvas.width = canvasSize.width;
+            canvas.height = canvasSize.height;
+            
+            gameState.current.player.x = canvas.width / 2;
+            gameState.current.player.y = canvas.height - 100;
+            
+            const scale = Math.min(canvasSize.width / 800, canvasSize.height / 600);
+            
+            const drawPlayer = () => {
+              const p = gameState.current.player;
+              ctx.save();
+              ctx.translate(p.x, p.y);
+              ctx.scale(scale, scale);
+              
+              ctx.fillStyle = '#FF1493';
+              ctx.strokeStyle = '#8B008B';
+              ctx.lineWidth = 3;
+              ctx.beginPath();
+              ctx.moveTo(-40, 10);
+              ctx.lineTo(-25, -5);
+              ctx.lineTo(-10, -5);
+              ctx.lineTo(5, 10);
+              ctx.lineTo(-10, 25);
+              ctx.lineTo(-25, 25);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+              
+              ctx.fillStyle = '#00CED1';
+              ctx.strokeStyle = '#006994';
+              ctx.beginPath();
+              ctx.moveTo(10, -5);
+              ctx.lineTo(25, -5);
+              ctx.lineTo(40, 10);
+              ctx.lineTo(25, 25);
+              ctx.lineTo(10, 25);
+              ctx.lineTo(-5, 10);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+              
+              ctx.fillStyle = '#FFD700';
+              ctx.strokeStyle = '#FF8C00';
+              ctx.beginPath();
+              ctx.moveTo(-10, -5);
+              ctx.lineTo(10, -5);
+              ctx.lineTo(20, 10);
+              ctx.lineTo(10, 25);
+              ctx.lineTo(-10, 25);
+              ctx.lineTo(-20, 10);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+              
+              ctx.strokeStyle = '#9370DB';
+              ctx.lineWidth = 4;
+              ctx.beginPath();
+              ctx.moveTo(-17, -5);
+              ctx.lineTo(-17, -35);
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.moveTo(-20, -35);
+              ctx.lineTo(-20, -45);
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.moveTo(-14, -35);
+              ctx.lineTo(-14, -45);
+              ctx.stroke();
+              
+              ctx.beginPath();
+              ctx.moveTo(17, -5);
+              ctx.lineTo(17, -35);
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.moveTo(14, -35);
+              ctx.lineTo(14, -45);
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.moveTo(20, -35);
+              ctx.lineTo(20, -45);
+              ctx.stroke();
+              
+              ctx.fillStyle = '#FF6347';
+              ctx.strokeStyle = '#DC143C';
+              ctx.lineWidth = 3;
+              ctx.beginPath();
+              ctx.moveTo(-15, -55);
+              ctx.lineTo(0, -65);
+              ctx.lineTo(15, -55);
+              ctx.lineTo(15, -45);
+              ctx.lineTo(0, -35);
+              ctx.lineTo(-15, -45);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+              
+              ctx.fillStyle = '#32CD32';
+              ctx.strokeStyle = '#228B22';
+              ctx.beginPath();
+              ctx.arc(0, -65, 6, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+              
+              ctx.restore();
+            };
+            
+            const drawBullet = (bullet) => {
+              ctx.save();
+              
+              ctx.fillStyle = 'rgba(0, 255, 255, 0.3)';
+              ctx.beginPath();
+              ctx.arc(bullet.x, bullet.y, 8 * scale, 0, Math.PI * 2);
+              ctx.fill();
+              
+              ctx.fillStyle = '#00FFFF';
+              ctx.strokeStyle = '#FF1493';
+              ctx.lineWidth = 2 * scale;
+              ctx.beginPath();
+              ctx.arc(bullet.x, bullet.y, 5 * scale, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+              
+              ctx.restore();
+            };
+            
+            const drawEnemy = (enemy) => {
+              ctx.save();
+              ctx.translate(enemy.x, enemy.y);
+              ctx.scale(scale, scale);
+              
+              ctx.fillStyle = enemy.color;
+              ctx.beginPath();
+              ctx.arc(0, 0, 20, 0, Math.PI, true);
+              ctx.closePath();
+              ctx.fill();
+              ctx.strokeStyle = '#000';
+              ctx.lineWidth = 3;
+              ctx.stroke();
+              
+              ctx.fillStyle = '#FFFF00';
+              ctx.beginPath();
+              ctx.arc(0, -20, 8, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = '#FF6600';
+              ctx.lineWidth = 2;
+              ctx.stroke();
+              
+              ctx.fillStyle = '#000';
+              ctx.beginPath();
+              ctx.arc(-8, -8, 3, 0, Math.PI * 2);
+              ctx.arc(8, -8, 3, 0, Math.PI * 2);
+              ctx.fill();
+              
+              ctx.restore();
+            };
+            
+            const spawnEnemy = () => {
+              const colors = ['#FF00FF', '#00FF00', '#FF8C00', '#9400D3', '#FF1493'];
+              gameState.current.enemies.push({
+                x: Math.random() * (canvas.width - 40 * scale) + 20 * scale,
+                y: -30 * scale,
+                speed: (1.5 + Math.random() * 2) * scale,
+                color: colors[Math.floor(Math.random() * colors.length)]
+              });
+            };
+            
+            const gameLoop = (timestamp) => {
+              const gs = gameState.current;
+              
+              const time = timestamp * 0.001;
+              const gradient = ctx.createRadialGradient(
+                canvas.width / 2 + Math.sin(time) * 100 * scale,
+                canvas.height / 2 + Math.cos(time) * 100 * scale,
+                100 * scale,
+                canvas.width / 2,
+                canvas.height / 2,
+                canvas.width
+              );
+              gradient.addColorStop(0, `hsl(${(time * 50) % 360}, 80%, 60%)`);
+              gradient.addColorStop(0.5, `hsl(${(time * 50 + 120) % 360}, 80%, 50%)`);
+              gradient.addColorStop(1, `hsl(${(time * 50 + 240) % 360}, 80%, 40%)`);
+              ctx.fillStyle = gradient;
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              
+              ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+              ctx.lineWidth = 2;
+              for (let i = 0; i < canvas.width; i += 40 * scale) {
+                ctx.beginPath();
+                ctx.moveTo(i + (time * 20 * scale) % (40 * scale), 0);
+                ctx.lineTo(i + (time * 20 * scale) % (40 * scale), canvas.height);
+                ctx.stroke();
+              }
+              for (let i = 0; i < canvas.height; i += 40 * scale) {
+                ctx.beginPath();
+                ctx.moveTo(0, i + (time * 20 * scale) % (40 * scale));
+                ctx.lineTo(canvas.width, i + (time * 20 * scale) % (40 * scale));
+                ctx.stroke();
+              }
+              
+              ctx.fillStyle = 'rgba(255, 0, 255, 0.15)';
+              for (let i = 0; i < 8; i++) {
+                ctx.beginPath();
+                ctx.arc(
+                  Math.sin(time * 0.5 + i * 0.8) * 300 * scale + canvas.width / 2,
+                  Math.cos(time * 0.7 + i * 0.6) * 200 * scale + canvas.height / 2,
+                  (20 + Math.sin(time + i) * 10) * scale,
+                  0,
+                  Math.PI * 2
+                );
+                ctx.fill();
+              }
+              
+              if (timestamp - gs.lastEnemySpawn > 600) {
+                spawnEnemy();
+                spawnEnemy(); // Spawn 2 enemies at once for 2x more targets
+                gs.lastEnemySpawn = timestamp;
+              }
+              
+              gs.bullets = gs.bullets.filter(bullet => {
+                bullet.y -= 10 * scale;
+                if (bullet.y < 0) return false;
+                
+                let hit = false;
+                gs.enemies = gs.enemies.filter(enemy => {
+                  const dx = bullet.x - enemy.x;
+                  const dy = bullet.y - enemy.y;
+                  const distance = Math.sqrt(dx * dx + dy * dy);
+                  
+                  if (distance < 25 * scale) {
+                    for (let i = 0; i < 3; i++) {
+                      ctx.fillStyle = `rgba(255, ${Math.random() * 255}, 0, ${0.6 - i * 0.2})`;
+                      ctx.beginPath();
+                      ctx.arc(enemy.x, enemy.y, (30 + i * 15) * scale, 0, Math.PI * 2);
+                      ctx.fill();
+                    }
+                    
+                    gs.score += 10;
+                    setScore(gs.score);
+                    hit = true;
+                    playPopSound();
+                    return false;
+                  }
+                  return true;
+                });
+                
+                if (!hit) drawBullet(bullet);
+                return !hit;
+              });
+              
+              gs.enemies = gs.enemies.filter(enemy => {
+                enemy.y += enemy.speed;
+                
+                if (enemy.y > canvas.height) return false;
+                
+                const dx = enemy.x - gs.player.x;
+                const dy = enemy.y - gs.player.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                if (distance < 50 * scale) {
+                  setGameOver(true);
+                  playBhaggSound();
+                  return false;
+                }
+                
+                drawEnemy(enemy);
+                return true;
+              });
+              
+              drawPlayer();
+              
+              ctx.shadowColor = '#FF00FF';
+              ctx.shadowBlur = 15;
+              ctx.fillStyle = '#00FFFF';
+              ctx.strokeStyle = '#FF1493';
+              ctx.lineWidth = 4 * scale;
+              ctx.font = `bold ${Math.max(16, 32 * scale)}px Arial`;
+              ctx.strokeText(`SCORE: ${gs.score}`, 20 * scale, 45 * scale);
+              ctx.fillText(`SCORE: ${gs.score}`, 20 * scale, 45 * scale);
+              ctx.shadowBlur = 0;
+              
+              if (!gameOver) {
+                animationId = requestAnimationFrame(gameLoop);
+              }
+            };
+            
+            const handleMove = (clientX, clientY) => {
+              const rect = canvas.getBoundingClientRect();
+              const x = clientX - rect.left;
+              const y = clientY - rect.top;
+              
+              gameState.current.player.x = (x / rect.width) * canvas.width;
+            };
+            
+            const handleMouseMove = (e) => {
+              handleMove(e.clientX, e.clientY);
+            };
+            
+            const handleTouchMove = (e) => {
+              e.preventDefault();
+              if (e.touches.length > 0) {
+                handleMove(e.touches[0].clientX, e.touches[0].clientY);
+              }
+            };
+            
+            const shootInterval = setInterval(() => {
+              if (!gameOver) {
+                gameState.current.bullets.push({
+                  x: gameState.current.player.x,
+                  y: gameState.current.player.y - 65 * scale
+                });
+                playPuchPuchSound();
+              }
+            }, 180);
+            
+            canvas.addEventListener('mousemove', handleMouseMove);
+            canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
+            canvas.addEventListener('touchstart', handleTouchMove, { passive: false });
+            
+            animationId = requestAnimationFrame(gameLoop);
+            
+            return () => {
+              cancelAnimationFrame(animationId);
+              clearInterval(shootInterval);
+              canvas.removeEventListener('mousemove', handleMouseMove);
+              canvas.removeEventListener('touchmove', handleTouchMove);
+              canvas.removeEventListener('touchstart', handleTouchMove);
+            };
+          }, [gameOver, canvasSize]);
+          
+          const resetGame = () => {
+            setGameOver(false);
+            setScore(0);
+            gameState.current = {
+              player: { x: canvasSize.width / 2, y: canvasSize.height - 100, size: 50 },
+              bullets: [],
+              enemies: [],
+              lastEnemySpawn: 0,
+              score: 0
+            };
+          };
+          
+          const startAudio = () => {
+            try {
+              if (!audioContextRef.current) {
+                audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)();
+              }
+              audioContextRef.current.resume();
+              setAudioStarted(true);
+              
+              const testOsc = audioContextRef.current.createOscillator();
+              const testGain = audioContextRef.current.createGain();
+              testOsc.connect(testGain);
+              testGain.connect(audioContextRef.current.destination);
+              testOsc.frequency.value = 440;
+              testGain.gain.value = 0.1;
+              testOsc.start();
+              testOsc.stop(audioContextRef.current.currentTime + 0.1);
+            } catch (e) {
+              console.error('Audio init error:', e);
+            }
+          };
+
+          return (
+            <div ref={containerRef} style={{ 
+              width: '100vw', 
+              height: '100vh', 
+              display: 'flex', 
+              flexDirection: 'column',
+              alignItems: 'center', 
+              justifyContent: 'center',
+              background: 'linear-gradient(135deg, #667eea 0%, #764ba2 50%, #f093fb 100%)',
+              padding: '10px',
+              overflow: 'hidden'
+            }}>
+              <div style={{
+                background: 'linear-gradient(135deg, #06beb6 0%, #48b1bf 50%, #ff6ec7 100%)',
+                borderRadius: '15px',
+                padding: '15px',
+                border: '4px solid #ffd700',
+                boxShadow: '0 8px 32px rgba(0,0,0,0.3)',
+                maxWidth: '100%',
+                maxHeight: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center'
+              }}>
+                <h1 style={{
+                  fontSize: `${Math.min(canvasSize.width / 15, 40)}px`,
+                  fontWeight: 'bold',
+                  textAlign: 'center',
+                  margin: '10px 0',
+                  color: 'white',
+                  textShadow: '3px 3px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000'
+                }}>
+                  🎯 BABLE SHOOTER 🎯
+                </h1>
+                
+                <p style={{
+                  textAlign: 'center',
+                  margin: '5px 0',
+                  color: 'white',
+                  fontWeight: 'bold',
+                  fontSize: `${Math.min(canvasSize.width / 30, 16)}px`,
+                  textShadow: '1px 1px 2px #000'
+                }}>
+                  {window.innerWidth < 768 ? 'Touch to move! 📱' : 'Move mouse to vibe! 🖱️'} Destroy the cringe! 🔥💥
+                </p>
+                
+                {!audioStarted && (
+                  <div style={{ textAlign: 'center', margin: '10px 0' }}>
+                    <button
+                      onClick={startAudio}
+                      style={{
+                        background: 'linear-gradient(135deg, #10b981 0%, #3b82f6 100%)',
+                        color: 'white',
+                        fontWeight: 'bold',
+                        padding: '12px 24px',
+                        borderRadius: '50px',
+                        fontSize: `${Math.min(canvasSize.width / 30, 18)}px`,
+                        border: '4px solid #ffd700',
+                        cursor: 'pointer',
+                        boxShadow: '0 4px 15px rgba(0,0,0,0.3)',
+                        touchAction: 'manipulation'
+                      }}
+                    >
+                      🔊 START WITH SOUND! 🔊
+                    </button>
+                  </div>
+                )}
+                
+                <canvas
+                  ref={canvasRef}
+                  width={canvasSize.width}
+                  height={canvasSize.height}
+                  style={{
+                    border: '4px solid #9333ea',
+                    borderRadius: '10px',
+                    boxShadow: '0 0 20px rgba(255,0,255,0.5)',
+                    cursor: 'crosshair',
+                    touchAction: 'none',
+                    width: '100%',
+                    height: 'auto',
+                    maxHeight: '80vh',
+                    display: 'block'
+                  }}
+                />
+                
+                {gameOver && (
+                  <div style={{ marginTop: '15px', textAlign: 'center' }}>
+                    <h2 style={{
+                      fontSize: `${Math.min(canvasSize.width / 15, 36)}px`,
+                      fontWeight: 'bold',
+                      color: '#fde047',
+                      marginBottom: '10px',
+                      textShadow: '2px 2px 0 #000'
+                    }}>
+                      RIP BROTHER! 💀😭
+                    </h2>
+                    <p style={{
+                      fontSize: `${Math.min(canvasSize.width / 20, 28)}px`,
+                      color: 'white',
+                      margin: '10px 0',
+                      fontWeight: 'bold',
+                      textShadow: '1px 1px 2px #000'
+                    }}>
+                      Score: {score}
+                    </p>
+                    <button
+                      onClick={resetGame}
+                      style={{
+                        background: 'linear-gradient(135deg, #ec4899 0%, #8b5cf6 100%)',
+                        color: 'white',
+                        fontWeight: 'bold',
+                        padding: '15px 30px',
+                        borderRadius: '50px',
+                        fontSize: `${Math.min(canvasSize.width / 25, 22)}px`,
+                        border: '4px solid #ffd700',
+                        cursor: 'pointer',
+                        boxShadow: '0 4px 15px rgba(0,0,0,0.3)',
+                        touchAction: 'manipulation'
+                      }}
+                    >
+                      RESPAWN! 🚀
+                    </button>
+                  </div>
+                )}
+                
+                <p style={{
+                  textAlign: 'center',
+                  marginTop: '10px',
+                  color: 'white',
+                  fontWeight: 'bold',
+                  fontSize: `${Math.min(canvasSize.width / 35, 14)}px`,
+                  textShadow: '1px 1px 2px #000'
+                }}>
+                  No cap, this game slaps fr fr! 🎮💯
+                </p>
+              </div>
+            </div>
+          );
+        };
+
+        ReactDOM.render(<BableShooter />, document.getElementById('root'));
+    </script>
+</body>
+</html>
